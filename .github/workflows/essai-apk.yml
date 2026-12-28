@@ -94,6 +94,17 @@ jobs:
           CRT
           openssl x509 -in "$RUNNER_TEMP/essai.crt" -noout -fingerprint -sha256
 
+      # Cle fixe : sans elle, une mise a jour ne s'installe pas par-dessus la version d'avant.
+      - name: Cle de signature
+        env:
+          KEY_B64: ${{ secrets.CLIENT_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.CLIENT_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEY_B64" ] && [ -n "$KEY_PASSWORD" ] || { echo "::warning::cle absente, signature d'essai"; exit 0; }
+          umask 077
+          printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/cle.jks"
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=wifitche\n' "$RUNNER_TEMP/cle.jks" "$KEY_PASSWORD" > "src/$APP/android/key.properties"
+
       - name: Compiler (journal chiffre)
         run: |
           cd "src/$APP"
@@ -114,6 +125,10 @@ jobs:
           aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
           "$aapt" dump badging "$apk" | grep -E "^package|dkVersion"
           openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$apk" -out "$RUNNER_TEMP/sortie/essai.apk.cms" "$RUNNER_TEMP/essai.crt"
+
+      - name: Effacer la cle
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cle.jks" "src/$APP/android/key.properties"
 
       - name: Garder les fichiers chiffres un jour
         if: always()
