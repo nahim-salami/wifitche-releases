@@ -112,7 +112,7 @@ jobs:
         shell: bash
         run: |
           cd "src/$APP"
-          iss=$(ls windows/installer/*.iss 2>/dev/null | head -1)
+          iss=$(ls windows/installer/*.iss 2>/dev/null | head -1 || true)
           [ -n "$iss" ] || { echo "pas d'installateur pour $APP"; exit 0; }
           iscc=$(ls "/c/Program Files (x86)/Inno Setup"*/ISCC.exe 2>/dev/null | head -1)
           if [ -z "$iscc" ]; then
