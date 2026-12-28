@@ -17,6 +17,7 @@ on:
           - client
           - superadmin
           - tech
+          - revendeur
       source_ref:
         description: "Branche du depot prive a compiler"
         required: true
