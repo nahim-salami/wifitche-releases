@@ -75,7 +75,7 @@ jobs:
           Start-Sleep 25
           if ($app.HasExited) { throw "l'application s'est fermee : code $($app.ExitCode)" }
           "fenetre : $((Get-Process -Id $app.Id).MainWindowTitle)"
-          "wireproxy : $(Test-Path C:\essai-app\wireproxy.exe)"
+          "wireproxy : $(Test-Path C:\essai-app\data\wireproxy.exe)"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $image = New-Object System.Drawing.Bitmap $b.Width, $b.Height
