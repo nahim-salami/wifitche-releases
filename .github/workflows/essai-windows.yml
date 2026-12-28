@@ -107,6 +107,25 @@ jobs:
           sha256sum "$RUNNER_TEMP/essai.zip" | cut -d' ' -f1
           openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/essai.zip" -out "$RUNNER_TEMP/sortie/essai.zip.cms" "$RUNNER_TEMP/essai.crt"
 
+      # Installateur, pour les applications qui en ont un. Rien n'est publie d'ici.
+      - name: Fabriquer et chiffrer l'installateur
+        shell: bash
+        run: |
+          cd "src/$APP"
+          iss=$(ls windows/installer/*.iss 2>/dev/null | head -1)
+          [ -n "$iss" ] || { echo "pas d'installateur pour $APP"; exit 0; }
+          iscc=$(ls "/c/Program Files (x86)/Inno Setup"*/ISCC.exe 2>/dev/null | head -1)
+          if [ -z "$iscc" ]; then
+            choco install innosetup --no-progress -y > /dev/null
+            iscc=$(ls "/c/Program Files (x86)/Inno Setup"*/ISCC.exe | head -1)
+          fi
+          version=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml)
+          mkdir -p "$RUNNER_TEMP/installateur"
+          MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DSourceDir=$(cygpath -w "$PWD/build/windows/x64/runner/Release")" "/DAppVersion=$version" "/DOutputDir=$(cygpath -w "$RUNNER_TEMP/installateur")" "$(cygpath -w "$iss")" > /dev/null
+          exe=$(ls "$RUNNER_TEMP/installateur/"*.exe)
+          sha256sum "$exe" | cut -d' ' -f1
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$exe" -out "$RUNNER_TEMP/sortie/installateur.exe.cms" "$RUNNER_TEMP/essai.crt"
+
       - name: Garder les fichiers chiffres un jour
         if: always()
         uses: actions/upload-artifact@v4
