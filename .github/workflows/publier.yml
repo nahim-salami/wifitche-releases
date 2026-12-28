@@ -1,0 +1,43 @@
+name: Publier les versions
+
+# Met en telechargement les applications d'une fabrication deja essayee. Les fichiers
+# remplaces sont d'abord gardes dans la version « precedente », pour pouvoir revenir.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Numero de la fabrication (« Fabriquer et essayer les versions »)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run_id }}
+    steps:
+      - name: La fabrication a-t-elle reussi
+        run: |
+          gh run view "$RUN" --json conclusion,workflowName --jq '"\(.workflowName) : \(.conclusion)"' | tee etat.txt
+          grep -qx "Fabriquer et essayer les versions : success" etat.txt
+      - uses: actions/download-artifact@v4
+        with: { pattern: app-*, merge-multiple: true, path: nouveau, run-id: "${{ inputs.run_id }}", github-token: "${{ github.token }}" }
+      - name: Garder les fichiers remplaces
+        run: |
+          ls -l nouveau; [ "$(ls nouveau | wc -l)" = 9 ]
+          mkdir ancien
+          for f in $(ls nouveau); do gh release download latest -p "$f" -D ancien || echo "$f : nouveau"; done
+          etiquette="precedente-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$etiquette" ancien/* --prerelease --latest=false --title "Versions precedentes" --notes "Fichiers remplaces le $(date -u +%d/%m/%Y)."
+      - name: Remplacer
+        run: |
+          gh release upload latest nouveau/* --clobber
+          gh release edit latest --latest --title "WiFiTche - derniere version"
