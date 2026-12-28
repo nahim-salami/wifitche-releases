@@ -1,0 +1,125 @@
+name: Essai APK (chiffre, rien n'est publie)
+
+# APK d'essai d'une branche du depot prive. Ce depot est public : l'APK et le journal de
+# compilation sont chiffres avec un certificat dont la cle reste sur le PC du proprietaire.
+# Droits en lecture seule : aucune Release ne peut etre creee ni modifiee d'ici.
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Dossier de l'application"
+        required: true
+        default: "admin"
+        type: choice
+        options:
+          - admin
+          - client
+          - superadmin
+          - tech
+      source_ref:
+        description: "Branche du depot prive a compiler"
+        required: true
+        type: string
+      api_base_url:
+        description: "URL du backend (API_BASE_URL)"
+        required: true
+        default: "https://api.wifitche.ahime.net/api/v1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  essai:
+    name: Essai ${{ inputs.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      APP: ${{ inputs.app }}
+      API: ${{ inputs.api_base_url }}
+    steps:
+      - name: Cloner le code source prive (ephemere)
+        uses: actions/checkout@v4
+        with:
+          repository: nahim-salami/wifitche
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.WIFITCHE_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: src
+
+      - name: Installer Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Version figee, la meme que dans le depot prive : a partir de 3.50, Flutter refuse
+      # les outils Android de ces projets.
+      - name: Installer Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.7"
+
+      - name: Certificat de chiffrement
+        run: |
+          mkdir -p "$RUNNER_TEMP/sortie"
+          cat > "$RUNNER_TEMP/essai.crt" <<'CRT'
+          -----BEGIN CERTIFICATE-----
+          MIIEATCCAmmgAwIBAgIUTBVWxYpGg+KdSZL0k4YMWPbT6LMwDQYJKoZIhvcNAQEL
+          BQAwEDEOMAwGA1UEAwwFZXNzYWkwHhcNMjYxMjI4MTUwMjI5WhcNMjgxMjI3MTUw
+          MjI5WjAQMQ4wDAYDVQQDDAVlc3NhaTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCC
+          AYoCggGBAJzoMXpnSbDtbL0xx7xCwByEepxBKlfAEKZfITYEmLuYHUVzjenMQtLw
+          LTzCxrRDndWbmR+ICd14JupvVbEzrOWOeUefBBZvNomdBtQIOE0W3rJBJE6Hdcoy
+          D1uc+PPUy+E6/3rrJNVCBloOpiVq+HH00HGFPh0BA9iFOStfLcoOgeynQ+SH0ob3
+          iKOgoCXUKlS/FsCFOoD8D7C1v4yp3NSSXhHoHOx4XJ5nkNNQKd/6Cu6l+USOvG7s
+          ziE0llOMn16iJ9lBHcpNlp4yrtvYt4VQLVx8RRketIK9IFa+ZiSCJ+eT1jwD5u80
+          314gk1S0OYyMQdHrKyLLDTazKkWvNFVhNk6M2hdf9eq0OKUPdrNTDStYb00/eh5k
+          W5b4653eSHP8EhfCULOWox0gtSnWMoj2M1G13DDcz8s6+tsTRG+cq3qaTv0PMTAH
+          hDYHjHGFaZn7T2qeKwyaxf0CjsQxRr222FwZwAosuRBhtGQuKij4RGJ8ciAOdDjR
+          JJrYTUdLzQIDAQABo1MwUTAdBgNVHQ4EFgQUfuX4d3aOp31FK9ORSxGXTTlaalow
+          HwYDVR0jBBgwFoAUfuX4d3aOp31FK9ORSxGXTTlaalowDwYDVR0TAQH/BAUwAwEB
+          /zANBgkqhkiG9w0BAQsFAAOCAYEAbMZsxPdj7fFa8M3wXKyphkNi1US1x7WU3pvz
+          PtnyiXJoNgrzLYCoEZTdqNm9VYgk6gAAL6Svzk3hEGe51QjxIwH9WKHAI+YIpCrS
+          cEHiwZRVnz3kFFM8BpsRoKzwgJWVClPYXdn1AVLUOcfHia/Qm/BZobrdk0p+MML0
+          zSfU7ZxumMSHZEzWseOdIb5pBlAddJEuPDpo0rGpNuGFn/wgtT3A4jwIsk8LCCBv
+          zBLb9BfhkPxEwyjZpueXb8nk7fljUPNBvK2V2ejY4SQzM7HPvIO77WGOh9QpKJ7/
+          q3cThk3zva52TQcc/6RKeGI49J0SNtIumnySmlvO3yAQDy+MmB6pOxP+egeba0bf
+          LfWD0wIYq5FbiilA/EmOLHx+Z16AL25N/cCLp7ZKLxTof5eR1ebXsPrUwShqlbXR
+          b2DwnR8F1mGEYRfveargbGwmFFutepstJ5BEhm0G2KenfqRd1KmaUqVkDd4/pkoQ
+          KKEuPx+zZVmptoCE4DB5BjkUcbPL
+          -----END CERTIFICATE-----
+          CRT
+          openssl x509 -in "$RUNNER_TEMP/essai.crt" -noout -fingerprint -sha256
+
+      - name: Compiler (journal chiffre)
+        run: |
+          cd "src/$APP"
+          code=0
+          {
+            [ -d android ] || flutter create --org net.ahime.wifitche --project-name "wifitche_$APP" --platforms=android .
+            flutter pub get && flutter build apk --release --dart-define=API_BASE_URL="$API"
+          } > "$RUNNER_TEMP/journal.txt" 2>&1 || code=$?
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/journal.txt" -out "$RUNNER_TEMP/sortie/journal.txt.cms" "$RUNNER_TEMP/essai.crt"
+          exit $code
+
+      - name: Chiffrer l'APK
+        run: |
+          apk="src/$APP/build/app/outputs/flutter-apk/app-release.apk"
+          sha256sum "$apk" | cut -d' ' -f1
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk" | grep SHA-256
+          aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$aapt" dump badging "$apk" | grep -E "^package|dkVersion"
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$apk" -out "$RUNNER_TEMP/sortie/essai.apk.cms" "$RUNNER_TEMP/essai.crt"
+
+      - name: Garder les fichiers chiffres un jour
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: essai-chiffre
+          path: ${{ runner.temp }}/sortie
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
