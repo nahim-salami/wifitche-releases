@@ -1,0 +1,178 @@
+name: Fabriquer et essayer les versions
+
+# Fabrique les applications a publier et les ouvre pour de vrai (Windows et telephone
+# Android simule). Rien n'est publie d'ici : c'est « Publier les versions » qui s'en charge,
+# avec le numero de cette fabrication.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Commit ou branche du depot prive"
+        required: true
+        type: string
+      api_base_url:
+        description: "URL du serveur"
+        required: true
+        default: "https://api.wifitche.ahime.net/api/v1"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  API: ${{ inputs.api_base_url }}
+  FLUTTER: "3.47.7"
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.nom }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - { dir: admin, nom: admin, exe: WifiTcheAdmin.exe }
+          - { dir: tech, nom: techno, exe: wifitche_techno.exe }
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: nahim-salami/wifitche
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.WIFITCHE_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: src
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER }}
+      # Le journal reste muet : ce depot est public, le code ne l'est pas.
+      - name: Compiler
+        shell: bash
+        run: |
+          cd src/${{ matrix.dir }}
+          { flutter pub get && flutter build windows --release --dart-define=API_BASE_URL="$API"; } > "$RUNNER_TEMP/journal.txt" 2>&1 || { echo "::error::compilation echouee, voir avec « Essai Windows »"; exit 1; }
+      - name: Archive et installateur
+        shell: bash
+        run: |
+          cd src/${{ matrix.dir }}
+          sortie="$RUNNER_TEMP/sortie"; mkdir -p "$sortie"
+          (cd build/windows/x64/runner/Release && 7z a -tzip -bso0 "$sortie/wifitche-${{ matrix.nom }}-windows.zip" .)
+          iscc=$(ls "/c/Program Files (x86)/Inno Setup"*/ISCC.exe 2>/dev/null | head -1 || true)
+          if [ -z "$iscc" ]; then choco install innosetup --no-progress -y > /dev/null; iscc=$(ls "/c/Program Files (x86)/Inno Setup"*/ISCC.exe | head -1); fi
+          version=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml)
+          MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DSourceDir=$(cygpath -w "$PWD/build/windows/x64/runner/Release")" "/DAppVersion=$version" "/DOutputDir=$(cygpath -w "$sortie")" "$(cygpath -w "$(ls "$PWD"/windows/installer/*.iss)")" > /dev/null
+          (cd "$sortie" && 7z a -tzip -bso0 wifitche-${{ matrix.nom }}-setup.zip wifitche-${{ matrix.nom }}-setup.exe && ls -l && sha256sum *)
+      - name: Installer puis ouvrir l'application
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP/sortie/wifitche-${{ matrix.nom }}-setup.exe"
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/CURRENTUSER','/SUPPRESSMSGBOXES','/NORESTART','/DIR=C:\essai-app' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installation : code $($p.ExitCode)" }
+          $app = Start-Process "C:\essai-app\${{ matrix.exe }}" -PassThru
+          Start-Sleep 25
+          if ($app.HasExited) { throw "l'application s'est fermee : code $($app.ExitCode)" }
+          "fenetre : $((Get-Process -Id $app.Id).MainWindowTitle)"
+          "wireproxy : $(Test-Path C:\essai-app\wireproxy.exe)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/vues" | Out-Null
+          $image.Save("$env:RUNNER_TEMP/vues/windows-${{ matrix.nom }}.png")
+      - uses: actions/upload-artifact@v4
+        with: { name: "app-windows-${{ matrix.nom }}", path: "${{ runner.temp }}/sortie", retention-days: 2, compression-level: 0, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: "vues-windows-${{ matrix.nom }}", path: "${{ runner.temp }}/vues", retention-days: 2 }
+
+  android:
+    name: Android ${{ matrix.nom }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - { dir: admin, nom: admin }
+          - { dir: tech, nom: techno }
+          - { dir: revendeur, nom: revendeur }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: nahim-salami/wifitche
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.WIFITCHE_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: src
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER }}
+      - name: Compiler et signer
+        env:
+          KEY_B64: ${{ secrets.CLIENT_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.CLIENT_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEY_B64" ] && [ -n "$KEY_PASSWORD" ] || { echo "::error::cle de signature absente"; exit 1; }
+          umask 077
+          printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/cle.jks"
+          cd src/${{ matrix.dir }}
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=wifitche\n' "$RUNNER_TEMP/cle.jks" "$KEY_PASSWORD" > android/key.properties
+          { flutter pub get && flutter build apk --release --dart-define=API_BASE_URL="$API"; } > "$RUNNER_TEMP/journal.txt" 2>&1 || { echo "::error::compilation echouee, voir avec « Essai APK »"; exit 1; }
+      - name: Effacer la cle
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cle.jks" src/${{ matrix.dir }}/android/key.properties
+      - name: Verifier la signature
+        run: |
+          mkdir -p "$RUNNER_TEMP/sortie"
+          apk="$RUNNER_TEMP/sortie/wifitche-${{ matrix.nom }}.apk"
+          install -m 644 src/${{ matrix.dir }}/build/app/outputs/flutter-apk/app-release.apk "$apk"
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk" | grep -i bf577a7a82fb3e83b5988581f36c8b6c6a714ad55fb7513923eb335485c8369f
+          aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$aapt" dump badging "$apk" | grep -E "^package|dkVersion"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: "app-android-${{ matrix.nom }}", path: "${{ runner.temp }}/sortie", retention-days: 2, compression-level: 0, if-no-files-found: error }
+
+  telephone:
+    name: Essai sur telephone simule
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: app-android-*, merge-multiple: true, path: apk }
+      - name: Preparer
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          mkdir -p vues
+          cat > essai.sh <<'SH'
+          set -e
+          for ligne in admin:com.example.wifitche techno:com.wifitche.wifitche_techno revendeur:com.wifitche.revendeur; do
+            nom=${ligne%%:*}; id=${ligne#*:}
+            adb install -r "apk/wifitche-$nom.apk"
+            adb logcat -c
+            adb shell monkey -p "$id" -c android.intent.category.LAUNCHER 1 > /dev/null
+            sleep 25
+            adb exec-out screencap -p > "vues/android-$nom.png"
+            if adb logcat -d | grep -A12 "FATAL EXCEPTION"; then echo "$nom : ARRET BRUTAL"; exit 1; fi
+            adb shell pidof "$id" > /dev/null || { echo "$nom : ferme"; exit 1; }
+            echo "$nom : ouvert"
+            adb shell am force-stop "$id"
+          done
+          SH
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: bash essai.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: vues-android, path: vues, retention-days: 2 }
