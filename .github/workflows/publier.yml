@@ -42,7 +42,7 @@ jobs:
           ls -l nouveau
           case "$APPS" in toutes) attendus=9;; revendeur) attendus=1;; *) attendus=4;; esac
           [ "$(ls nouveau | wc -l)" = "$attendus" ]
-          if [ "$APPS" != toutes ]; then ! ls nouveau | grep -v "^wifitche-$APPS[-.]"; fi
+          if [ "$APPS" != toutes ] && ls nouveau | grep -v "^wifitche-$APPS[-.]"; then echo "fichier d'une autre application"; exit 1; fi
           mkdir ancien
           for f in $(ls nouveau); do gh release download latest -p "$f" -D ancien || echo "$f : nouveau"; done
           etiquette="precedente-$(date -u +%Y%m%d-%H%M)"
