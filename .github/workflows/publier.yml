@@ -10,6 +10,12 @@ on:
         description: "Numero de la fabrication (« Fabriquer et essayer les versions »)"
         required: true
         type: string
+      apps:
+        description: "Applications a remplacer"
+        required: true
+        default: toutes
+        type: choice
+        options: [toutes, admin, techno, revendeur]
 
 permissions:
   contents: write
@@ -23,16 +29,20 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RUN: ${{ inputs.run_id }}
+      APPS: ${{ inputs.apps }}
     steps:
       - name: La fabrication a-t-elle reussi
         run: |
           gh run view "$RUN" --json conclusion,workflowName --jq '"\(.workflowName) : \(.conclusion)"' | tee etat.txt
           grep -qx "Fabriquer et essayer les versions : success" etat.txt
       - uses: actions/download-artifact@v4
-        with: { pattern: app-*, merge-multiple: true, path: nouveau, run-id: "${{ inputs.run_id }}", github-token: "${{ github.token }}" }
+        with: { pattern: "${{ inputs.apps == 'toutes' && 'app-*' || format('app-*-{0}', inputs.apps) }}", merge-multiple: true, path: nouveau, run-id: "${{ inputs.run_id }}", github-token: "${{ github.token }}" }
       - name: Garder les fichiers remplaces
         run: |
-          ls -l nouveau; [ "$(ls nouveau | wc -l)" = 9 ]
+          ls -l nouveau
+          case "$APPS" in toutes) attendus=9;; revendeur) attendus=1;; *) attendus=4;; esac
+          [ "$(ls nouveau | wc -l)" = "$attendus" ]
+          if [ "$APPS" != toutes ]; then ! ls nouveau | grep -v "^wifitche-$APPS[-.]"; fi
           mkdir ancien
           for f in $(ls nouveau); do gh release download latest -p "$f" -D ancien || echo "$f : nouveau"; done
           etiquette="precedente-$(date -u +%Y%m%d-%H%M)"
